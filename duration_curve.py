@@ -66,8 +66,17 @@ def render(days, storage, units, synthetic, destination, fps):
     pad = max(np.ptp(storage) * .08, 1)
     low, high = storage.min() - pad, storage.max() + pad
     fig = plt.figure(figsize=(12.8, 7.2), dpi=100, facecolor=BG)
-    columns = [.15, .34, .55, .75]
-    rows = [.66, .55, .44, .33]
+    columns = [.20, .42, .60, .77]
+    rows = [.64, .53, .42, .31]
+    daily_rows = []
+    for row, r in enumerate(chronological_rows):
+        index = np.searchsorted(dates, date(int(ranked_years[r]), 5, 15).toordinal())
+        neighbors = [i for i in (index - 1, index, index + 1)
+                     if 0 <= i < len(days) and days[i].year == ranked_years[r]]
+        for i in neighbors:
+            daily_rows.append((i, r, row, i == index))
+    daily_positions = np.linspace(.674, .23, len(daily_rows))
+    daily_y = dict(zip((i for i, _, _, _ in daily_rows), daily_positions))
 
     def label(x, y, value, size=18, color=INK, **options):
         fig.text(x, y, value, fontsize=size, color=color, **options)
@@ -85,82 +94,129 @@ def render(days, storage, units, synthetic, destination, fps):
         return ax
 
     def draw_timeseries(t):
-        highlighted = ease((t - 3) / 2)
-        faded = ease((t - 6) / 2)
-        title = "Daily reservoir storage" if t < 6 else "Keep one day per year"
+        transition = ease((t - 5) / 3)
         ax = plot_axes([.10, .23, .81, .49], "Year")
         ax.set_xlim(date(START, 1, 1).toordinal(), date(END, 12, 31).toordinal())
         ticks = [1935, 1950, 1965, 1980, 1995, 2010, 2019]
         ax.set_xticks([date(year, 1, 1).toordinal() for year in ticks], ticks)
-        ax.plot(dates, storage, color=MUTED, lw=.8, alpha=.67 * (1 - faded))
-        ax.plot(dates[selected], annual, color=TEAL, lw=1, alpha=.66 * faded)
-        ax.scatter(dates[selected], annual, s=19, color=TEAL, alpha=highlighted)
-        note = "Daily storage, 1935–2019" if t < 3 else f"{n} May 15 observations in year order"
+        ax.plot(dates, storage, color=MUTED, lw=.8, alpha=.7)
+        if transition:
+            # Fade the full plot behind the observations moving into table rows.
+            fig.patches.append(plt.Rectangle((0, .14), 1, .62, transform=fig.transFigure,
+                                             color=BG, alpha=transition, zorder=2))
+            points = np.array([i for i, _, _, _ in daily_rows])
+            origins = fig.transFigure.inverted().transform(
+                ax.transData.transform(np.column_stack((dates[points], storage[points])))
+            )
+            for (i, _, _, _), (x, y) in zip(daily_rows, origins):
+                target = daily_y[i]
+                label(lerp(x, columns[0], transition), lerp(y, target, transition),
+                      days[i].strftime("%d %b %Y"), 15, alpha=transition, ha="center")
+                label(lerp(x, columns[1], transition), lerp(y, target, transition),
+                      f"{storage[i]:,.1f}", 15, alpha=transition, ha="center")
+            label(columns[0], .735, "Date", 17, MUTED, ha="center", alpha=transition)
+            label(columns[1], .735, "Storage", 17, MUTED, ha="center", alpha=transition)
+        title = "Daily reservoir storage" if t < 5 else "Read the time series as a table"
+        note = f"{len(days):,} daily observations" if t < 5 else "Selected rows from the daily record"
         return title, note
 
-    def draw_table(t):
-        sorting = ease((t - 12) / 3)
-        show_rank = ease((t - 15) / 1.3)
-        show_percent = ease((t - 18) / 1.3)
-        headers = ["Year", "Storage", "Rank", "Exceedance"]
-        alphas = [1, 1, show_rank, show_percent]
-        for x, header, alpha in zip(columns, headers, alphas):
-            label(x, .74, header, 17, MUTED, alpha=alpha)
-        label(columns[1], .705, units, 12, MUTED)
+    def draw_daily_table(t):
+        highlight = ease((t - 10) / 1.5)
+        collapse = ease((t - 13) / 4)
+        label(columns[0], .735, "Date", 17, MUTED, ha="center")
+        label(columns[1], .735, "Storage", 17, MUTED, ha="center")
+        for i, r, row, keep in daily_rows:
+            position = lerp(daily_y[i], rows[row], collapse)
+            opacity = 1 if keep else 1 - collapse
+            color = GOLD if keep and highlight > 0 and r == focus else INK
+            if keep and highlight:
+                fig.patches.append(plt.Rectangle((.10, position - .012), .43, .039,
+                                                 transform=fig.transFigure, color=TEAL,
+                                                 alpha=.16 * highlight, zorder=2))
+            label(columns[0], position, days[i].strftime("%d %b %Y"), 15 + 3 * collapse,
+                  color, alpha=opacity, ha="center")
+            label(columns[1], position, f"{storage[i]:,.1f}", 15 + 3 * collapse,
+                  color, alpha=opacity, ha="center")
+        if t < 10:
+            return "Daily storage as a table", "Selected rows from the daily record"
+        return "Keep May 15 in each year", f"{n} May 15 observations, shown here in year order"
+
+    def draw_ranked_table(t):
+        sorting = ease((t - 18) / 4)
+        disclose_rank = ease((t - 22) / 1.5)
+        disclose_percent = ease((t - 25) / 1.5)
+        fade_rank = ease((t - 31) / 2)
+        alphas = [1 - fade_rank, 1, disclose_rank * (1 - fade_rank), disclose_percent]
+        for x, header, alpha in zip(columns, ["Date", "Storage", "Rank", "Exceedance"], alphas):
+            label(x, .735, header, 17, MUTED, ha="center", alpha=alpha)
         for row, r in enumerate(sample):
             y = lerp(rows[chronological_rows.index(r)], rows[row], sorting)
             color = GOLD if r == focus else INK
-            values = [str(ranked_years[r]), f"{ranked[r]:,.1f}", str(r + 1), f"{percent[r]:.1f}%"]
+            values = [f"15 May {ranked_years[r]}", f"{ranked[r]:,.1f}", str(r + 1), f"{percent[r]:.1f}%"]
             for x, value, alpha in zip(columns, values, alphas):
-                label(x, y, value, 20, color, alpha=alpha)
-        for row, (previous, current) in enumerate(zip(sample, sample[1:])):
-            if current - previous > 1:
-                y = (rows[row] + rows[row + 1]) / 2
-                label(columns[0], y, "⋮", 14, MUTED, alpha=show_rank)
-        if t < 18:
+                label(x, y, value, 18, color, ha="center", alpha=alpha)
+        if t < 25:
             return "Sort storage from highest to lowest", f"Selected rows from the {n}-observation table"
         example = f"P = 100r / (n + 1)     •     100 × {focus + 1} / ({n} + 1) = {percent[focus]:.1f}%"
-        label(.15, .19, example, 20, GOLD, alpha=show_percent)
-        return "Convert rank to percent exceedance", "Weibull plotting position · r is rank and n is the number of observations"
+        label(.15, .19, example, 20, GOLD, alpha=disclose_percent * (1 - fade_rank))
+        if t < 31:
+            return "Convert rank to percent exceedance", "Weibull plotting position · r is rank and n is the number of observations"
+        return "Keep storage and percent exceedance", "Each storage value stays paired with its exceedance"
 
     def draw_curve(t):
-        settle = ease((t - 24) / 4)
-        reveal = ease((t - 30) / 3)
+        tip = ease((t - 34) / 4)
+        settle = ease((t - 38) / 3)
+        reveal = ease((t - 41) / 3)
+        angle = tip * np.pi / 2
         ax = plot_axes([.12, .24, .77, .48], "Percent exceedance (%)")
         ax.set_xlim(0, 100)
+        # The axes fade in as the two columns rotate into horizontal rows.
+        for artist in [*ax.spines.values(), *ax.get_xticklabels(), *ax.get_yticklabels(),
+                       *ax.get_xticklines(), *ax.get_yticklines(), *ax.get_ygridlines(),
+                       ax.xaxis.label, ax.yaxis.label]:
+            artist.set_alpha(tip)
+        convert = fig.transFigure.inverted().transform
+        coordinates = convert(ax.transData.transform(np.column_stack((percent, ranked))))
+        label(columns[1], .735, "Storage", 17, MUTED, ha="center", alpha=1 - tip)
+        label(columns[3], .735, "Exceedance", 17, MUTED, ha="center", alpha=1 - tip)
+        for row, r in enumerate(sample):
+            color = GOLD if r == focus else TEAL
+            fx, fy = coordinates[r]
+            distance = rows[row] - rows[len(sample) - 1]
+            offset = distance * np.sin(angle) * 1.55
+            height = distance * np.cos(angle)
+            sx = lerp(columns[1], .81, tip) - offset
+            px = lerp(columns[3], .81, tip) - offset
+            sy = lerp(rows[len(sample) - 1], .35, tip) + height
+            py = lerp(rows[len(sample) - 1], .189, tip) + height
+            label(lerp(px, fx, settle), py, f"{percent[r]:.1f}%", 18,
+                  color, ha="center", alpha=1 - settle)
+            label(lerp(sx, fx, settle), lerp(sy, fy, settle), f"{ranked[r]:,.1f}", 18,
+                  color, ha="center", alpha=1 - settle)
+            ax.scatter([percent[r]], [ranked[r]], s=52 if r == focus else 26,
+                       color=color, alpha=settle * (1 if r == focus else 1 - reveal), zorder=5)
         x, y = percent[focus], ranked[focus]
-        fx, fy = fig.transFigure.inverted().transform(ax.transData.transform((x, y)))
-        row_y = rows[sample.index(focus)]
-        if settle < 1:
-            label(lerp(columns[3], fx, settle), lerp(row_y, .205, settle),
-                  f"{x:.1f}%", 19, GOLD, rotation=-90 * np.sin(np.pi * settle))
-            label(lerp(columns[1], .108, settle), lerp(row_y, fy, settle),
-                  f"{y:,.1f}", 19, GOLD, alpha=1 - settle ** 4)
-        else:
-            ax.plot([x, x], [low, y], "--", color=GOLD, alpha=.65)
-            ax.plot([0, x], [y, y], "--", color=GOLD, alpha=.65)
-            ax.scatter([x], [y], color=GOLD, s=75, zorder=5)
-            align = "right" if x > 60 else "left"
-            ax.annotate(f"{x:.1f}%  /  {y:,.1f} {units}", (x, y),
-                        xytext=(-11 if align == "right" else 11, 16), ha=align,
-                        textcoords="offset points", color=GOLD, fontsize=14)
+        ax.plot([x, x], [low, y], "--", color=GOLD, alpha=.65 * settle)
+        ax.plot([0, x], [y, y], "--", color=GOLD, alpha=.65 * settle)
         ax.plot(percent, ranked, color=TEAL, lw=2.4, alpha=reveal)
         ax.scatter(percent, ranked, s=12, color=TEAL, alpha=reveal)
-        note = "Exceedance sets the horizontal position. Storage sets the height."
-        if t >= 30:
-            note = "Each point represents one May 15 observation."
+        note = "Percent sets each point’s horizontal position. Storage sets its height."
+        if t >= 41:
+            note = f"All {n} May 15 observations form the duration curve."
         return "May 15 reservoir storage duration curve", note
 
     writer = FFMpegWriter(fps=fps, codec="libx264",
                           extra_args=["-pix_fmt", "yuv420p", "-movflags", "+faststart"])
     with writer.saving(fig, str(destination), dpi=100):
-        for frame in range(37 * fps):
+        for frame in range(48 * fps):
             t = frame / fps
             fig.clear()
-            if t < 10:
+            if t < 8:
                 title, note = draw_timeseries(t)
-            elif t < 24:
-                title, note = draw_table(t)
+            elif t < 18:
+                title, note = draw_daily_table(t)
+            elif t < 34:
+                title, note = draw_ranked_table(t)
             else:
                 title, note = draw_curve(t)
             label(.085, .94, "RESERVOIR STORAGE  /  1935–2019", 13, TEAL, weight="bold")
