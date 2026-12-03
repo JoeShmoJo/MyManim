@@ -60,7 +60,9 @@ def lerp(start, end, progress):
     return start + (end - start) * progress
 
 
-def render(days, storage, units, synthetic, destination, fps):
+def render(days, storage, units, synthetic, destination, fps, min_con_kaf=None):
+    if min_con_kaf is not None:
+        storage = storage / 1000 - min_con_kaf
     selected = np.array([(day.month, day.day) == (5, 15) for day in days], dtype=bool)
     annual = storage[selected]
     dates = np.array([day.toordinal() for day in days])
@@ -94,6 +96,9 @@ def render(days, storage, units, synthetic, destination, fps):
     plot_y = axis_bottom + axis_height * (annual - low) / (high - low)
     stack_y = axis_bottom + .55 * (1 - exceedance / 100)
     storage_label = f"Storage ({units})" if units else "Storage"
+
+    if min_con_kaf is not None:
+        storage_label = "Storage above minimum conservation (kaf)"
 
     def label(x, y, value, size=18, color=INK, **options):
         fig.text(x, y, value, fontsize=size, color=color, **options)
@@ -172,7 +177,8 @@ def render(days, storage, units, synthetic, destination, fps):
         fig.add_artist(grid)
         for i in range(n):
             color = GOLD if i == focus else INK
-            values = [str(years[i]), f"{annual[i]:,.0f}", str(rank[i]), f"{exceedance[i]:.1f}%"]
+            storage_text = f"{annual[i]:.1f}" if min_con_kaf is not None else f"{annual[i]:,.0f}"
+            values = [str(years[i]), storage_text, str(rank[i]), f"{exceedance[i]:.1f}%"]
             for column, (value, opacity) in enumerate(zip(values, [1 - fade, 1, show_rank * (1 - fade), show_percent])):
                 x = lerp(chronological_x[i], xs[i] + offsets[column], arrive)
                 y = lerp(chronological_y[i], ys[i], arrive)
@@ -188,35 +194,45 @@ def render(days, storage, units, synthetic, destination, fps):
             draw_stacks(t, compress)
 
     def draw_stacks(t, alpha=1):
-        percent_tip = ease((t - 34) / 4)
-        storage_tip = ease((t - 39) / 3)
-        angle_percent = percent_tip * np.pi / 2
-        angle_storage = storage_tip * np.pi / 2
-        percent_x = lerp(.80, plot_x, np.sin(angle_percent))
-        percent_y = axis_bottom + (stack_y - axis_bottom) * np.cos(angle_percent)
+        tip = ease((t - 34) / 4)
+        axis_landing = ease((t - 43) / 2)
+        angle = tip * np.pi / 2
         ceiling = axis_bottom + axis_height + .026
-        storage_x = lerp(.61, plot_x, np.sin(angle_storage))
-        storage_y = lerp(axis_bottom, ceiling, storage_tip) + (stack_y - axis_bottom) * np.cos(angle_storage)
+        percent_x = lerp(.80, plot_x, np.sin(angle))
+        percent_y = lerp(axis_bottom, .56, tip) + (stack_y - axis_bottom) * np.cos(angle)
+        percent_y = lerp(percent_y, axis_bottom, axis_landing)
+        storage_x = lerp(.61, plot_x, np.sin(angle))
+        storage_y = lerp(axis_bottom, ceiling, tip) + (stack_y - axis_bottom) * np.cos(angle)
+        show_numbers = alpha * ease((t - 37.5) / .8) * (1 - ease((t - 43) / .8))
+        if show_numbers:
+            label(axis_left, ceiling - .108, storage_label, 13, TEAL, alpha=show_numbers)
+            label(axis_left, .56 - .108, "Percent exceedance", 13, GOLD, alpha=show_numbers)
+            for i in order:
+                storage_text = f"{annual[i]:.1f}" if min_con_kaf is not None else f"{annual[i]:,.0f}"
+                label(storage_x[i], storage_y[i] - .015, storage_text, 9, TEAL,
+                      rotation=90, ha="center", va="top", alpha=show_numbers, zorder=4)
+                label(percent_x[i], percent_y[i] - .015, f"{exceedance[i]:.1f}%", 9, GOLD,
+                      rotation=90, ha="center", va="top", alpha=show_numbers, zorder=4)
         # Stagger the releases slightly in rank order, then accelerate toward each shelf.
-        drop = np.clip((t - 42 - .65 * exceedance / 100) / 2, 0, 1) ** 2
+        drop = np.clip((t - 46 - .65 * exceedance / 100) / 2, 0, 1) ** 2
         storage_y = lerp(storage_y, plot_y, drop)
         shrink = ease((drop - .60) / .40)
         marks = fig.add_axes([0, 0, 1, 1], facecolor="none", zorder=3)
         marks.set(xlim=(0, 1), ylim=(0, 1))
         marks.set_axis_off()
         for x, y, size, color, opacity in [
-            (percent_x, percent_y, 20, GOLD, alpha * (1 - ease((t - 36.6) / 1.4))),
+            (percent_x, percent_y, 20, GOLD, alpha * (1 - ease((t - 44.2) / .8))),
             (storage_x, storage_y, 25 * (1 - shrink), TEAL, alpha),
         ]:
             marks.scatter(x, y, s=size, color=color, marker="s", linewidth=0, alpha=opacity)
-        if t >= 42:
+        if t >= 46:
             marks.scatter(storage_x, storage_y, s=13 * shrink, color=colors, linewidth=0, alpha=alpha)
 
     def draw_duration(t):
-        x_landing = ease((t - 36.4) / 1.6)
+        x_landing = ease((t - 44) / 1)
         ax = axes([axis_left, axis_bottom, axis_width, axis_height],
                   "Percent exceedance", x_landing, percent_axis=True)
-        reveal = ease((t - 45) / 2)
+        reveal = ease((t - 49) / 2)
         ax.plot(exceedance[order], annual[order], color=TEAL, lw=1.8, alpha=reveal)
         draw_stacks(t)
 
@@ -232,6 +248,8 @@ def render(days, storage, units, synthetic, destination, fps):
         if t < 6:
             title = "Daily reservoir storage"
             note = f"{len(days):,} daily values across the record · {n} May 15 observations marked"
+            if min_con_kaf is not None:
+                note += f" · Minimum conservation: {min_con_kaf:g} kaf"
         elif t < 12:
             title, note = "May 15 storage, one row per year", "Read down each section, then move right."
         elif t < 19:
@@ -242,9 +260,11 @@ def render(days, storage, units, synthetic, destination, fps):
             title, note = "Convert rank to percent exceedance", ""
         elif t < 34:
             title, note = "Keep storage and percent exceedance", "Each pair will become a point on the curve."
-        elif t < 39:
+        elif t < 43:
+            title, note = "Storage and exceedance, paired in two rows", f"One pair per May 15 observation · {n} observations"
+        elif t < 46:
             title, note = "Percent exceedance becomes the x-axis", ""
-        elif t < 45:
+        elif t < 49:
             title, note = "Each storage value drops to its plotted height", ""
         else:
             title = "May 15 reservoir storage duration curve"
@@ -260,7 +280,7 @@ def render(days, storage, units, synthetic, destination, fps):
     writer = FFMpegWriter(fps=fps, codec="libx264",
                           extra_args=["-pix_fmt", "yuv420p", "-movflags", "+faststart"])
     with writer.saving(fig, str(destination), dpi=100):
-        for frame in range(51 * fps):
+        for frame in range(55 * fps):
             draw(frame / fps)
             writer.grab_frame()
     plt.close(fig)
@@ -270,14 +290,18 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--csv", type=Path, help="Daily storage CSV with date,storage headers")
     parser.add_argument("--units", help="Storage units to display on the plot")
+    parser.add_argument("--min-con-kaf", type=float,
+                        help="Convert CSV storage in acre-feet to kaf and subtract this baseline")
     parser.add_argument("--output", type=Path, default=Path("may15_duration_curve.mp4"))
     parser.add_argument("--fps", type=int, default=20)
     args = parser.parse_args()
     if args.fps < 1:
         parser.error("--fps must be at least 1")
+    if args.min_con_kaf is not None and (args.csv is None or not np.isfinite(args.min_con_kaf)):
+        parser.error("--min-con-kaf requires a CSV in acre-feet and a finite baseline")
     days, storage = load_data(args.csv)
     units = args.units or ("" if args.csv else "thousand acre-ft")
-    render(days, storage, units, args.csv is None, args.output, args.fps)
+    render(days, storage, units, args.csv is None, args.output, args.fps, args.min_con_kaf)
 
 
 if __name__ == "__main__":
