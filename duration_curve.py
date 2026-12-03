@@ -247,28 +247,30 @@ def render(days, storage, units, synthetic, destination, fps, min_con_kaf=None):
 
         if t < 6:
             title = "Daily reservoir storage"
-            note = f"{len(days):,} daily values across the record · {n} May 15 observations marked"
+            note = f"Each dot marks May 15 in one of {n} years."
             if min_con_kaf is not None:
-                note += f" · Minimum conservation: {min_con_kaf:g} kaf"
+                note += f"  Zero represents minimum conservation storage ({min_con_kaf:g} kaf)."
         elif t < 12:
-            title, note = "May 15 storage, one row per year", "Read down each section, then move right."
-        elif t < 19:
-            title, note = "Sort storage from highest to lowest", "Each year and its storage value move together."
+            title = "May 15 storage by year"
+            note = "One observation per year makes it possible to compare the same calendar day."
         elif t < 23:
-            title, note = "Assign a rank to each row", "Rank 1 is the largest May 15 storage value."
+            title = "May 15 storage ranked from highest to lowest"
+            note = "The largest storage value gets rank 1." if t >= 19 else ""
         elif t < 29:
-            title, note = "Convert rank to percent exceedance", ""
-        elif t < 34:
-            title, note = "Keep storage and percent exceedance", "Each pair will become a point on the curve."
-        elif t < 43:
-            title, note = "Storage and exceedance, paired in two rows", f"One pair per May 15 observation · {n} observations"
+            title, note = "Percent exceedance from rank", ""
         elif t < 46:
-            title, note = "Percent exceedance becomes the x-axis", ""
+            title = "From ranked storage to a duration curve"
+            note = "Exceedance sets the horizontal position of each observation."
         elif t < 49:
-            title, note = "Each storage value drops to its plotted height", ""
+            title = "May 15 reservoir storage duration curve"
+            note = "The height of each point shows the storage recorded on May 15."
         else:
             title = "May 15 reservoir storage duration curve"
-            note = f"{n} observations · {years[0]}–{years[-1]}"
+            value = f"{annual[focus]:,.1f}"
+            unit = "kaf above minimum conservation" if min_con_kaf is not None else units
+            if unit:
+                value += f" {unit}"
+            note = f"May 15 storage is estimated to meet or exceed {value} in {exceedance[focus]:.1f}% of years."
         label(.065, .956, f"RESERVOIR STORAGE  /  {days[0].year}–{days[-1].year}",
               12, TEAL, weight="bold")
         if synthetic:
